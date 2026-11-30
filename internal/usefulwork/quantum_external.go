@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 )
 
@@ -44,7 +45,7 @@ func executeExternalQuantumSimulation(
 	}
 
 	request := quantumWorkerRequest{
-		Circuit: QuantumCircuitBell,
+		Circuit: quantumCircuit(qubits),
 		Qubits:  qubits,
 		Shots:   shots,
 		Target:  target,
@@ -76,12 +77,12 @@ func executeExternalQuantumSimulation(
 	)
 	defer cancel()
 
-	cmd := exec.CommandContext(
-		ctx,
-		"wsl",
-		python,
-		script,
-	)
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "wsl", python, script)
+	} else {
+		cmd = exec.CommandContext(ctx, python, script)
+	}
 
 	cmd.Stdin = bytes.NewReader(payload)
 
@@ -112,10 +113,10 @@ func executeExternalQuantumSimulation(
 		)
 	}
 
-	return validateQuantumWorkerResponse(response, target, shots)
+	return validateQuantumWorkerResponse(response, target, qubits, shots)
 }
 
-func validateQuantumWorkerResponse(response quantumWorkerResponse, target string, shots uint64) ([]uint64, error) {
+func validateQuantumWorkerResponse(response quantumWorkerResponse, target string, qubits, shots uint64) ([]uint64, error) {
 	if !response.OK {
 		return nil, fmt.Errorf(
 			"quantum worker error: %s",
@@ -138,39 +139,27 @@ func validateQuantumWorkerResponse(response quantumWorkerResponse, target string
 		)
 	}
 
-	if response.Workload != QuantumCircuitBell {
+	if quantumCircuit(qubits) == "" || response.Workload != quantumCircuit(qubits) {
 		return nil, fmt.Errorf(
 			"unexpected quantum worker workload: %s",
 			response.Workload,
 		)
 	}
 
-	if len(response.Counts) != 4 {
-		return nil, fmt.Errorf(
-			"bell worker requires exactly 4 states",
-		)
+	size := 1 << qubits
+	if len(response.Counts) != size {
+		return nil, fmt.Errorf("%s worker requires exactly %d states", response.Workload, size)
 	}
-
-	for _, state := range []string{"00", "01", "10", "11"} {
-		if _, ok := response.Counts[state]; !ok {
-			return nil, fmt.Errorf(
-				"missing quantum state: %s",
-				state,
-			)
+	counts := make([]uint64, size)
+	for i := range counts {
+		state := fmt.Sprintf("%0*b", int(qubits), i)
+		count, ok := response.Counts[state]
+		if !ok {
+			return nil, fmt.Errorf("missing quantum state: %s", state)
 		}
+		counts[i] = count
 	}
-
-	counts := []uint64{
-		response.Counts["00"],
-		response.Counts["01"],
-		response.Counts["10"],
-		response.Counts["11"],
-	}
-
-	if err := VerifyBellCounts(
-		counts,
-		shots,
-	); err != nil {
+	if err := verifyQuantumCounts(qubits, counts, shots); err != nil {
 		return nil, err
 	}
 

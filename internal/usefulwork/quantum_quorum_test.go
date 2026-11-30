@@ -228,3 +228,30 @@ func TestQuantumQuorumRejectsInvalidPolicy(t *testing.T) {
 		}
 	})
 }
+
+func TestGHZPolicyBinding(t *testing.T) {
+	_, worker, verifiers, policy := quantumQuorumFixture(t)
+	task, err := NewQuantumSimulationTask(3, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := ExecuteCompute(task, "ghz-job", "ghz-chain", "ghz-genesis", worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SignQuantumPolicyBoundReport(proof, verifiers[0], policy, 1); err == nil {
+		t.Fatal("Bell policy accepted for GHZ")
+	}
+	policy.Model = "ghz-ideal-v1"
+	policy.RequiredApprovals = 1
+	bound, err := SignQuantumPolicyBoundReport(proof, verifiers[0], policy, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyQuantumPolicyBoundReport(bound, proof, policy, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyQuantumQuorum(proof, []QuantumVerificationReport{bound.Report}, policy); err != nil {
+		t.Fatal(err)
+	}
+}

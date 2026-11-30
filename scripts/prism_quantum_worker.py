@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 
 import json
 import sys
@@ -11,6 +11,15 @@ def bell():
     q = cudaq.qvector(2)
     h(q[0])
     x.ctrl(q[0], q[1])
+    mz(q)
+
+
+@cudaq.kernel
+def ghz():
+    q = cudaq.qvector(3)
+    h(q[0])
+    x.ctrl(q[0], q[1])
+    x.ctrl(q[1], q[2])
     mz(q)
 
 
@@ -38,13 +47,15 @@ def main() -> None:
     shots = request.get("shots")
     target = request.get("target", "nvidia")
 
-    if circuit != "bell":
+    circuits = {"bell": (2, bell), "ghz": (3, ghz)}
+    if not isinstance(circuit, str) or circuit not in circuits:
         fail(f"unsupported circuit: {circuit}")
 
-    if qubits != 2:
-        fail("bell circuit requires exactly 2 qubits")
+    width, kernel = circuits[circuit]
+    if type(qubits) is not int or qubits != width:
+        fail(f"{circuit} requires exactly {width} qubits")
 
-    if not isinstance(shots, int) or shots <= 0:
+    if type(shots) is not int or shots <= 0:
         fail("shots must be a positive integer")
 
     if shots > 1_000_000:
@@ -57,17 +68,16 @@ def main() -> None:
 
     try:
         result = cudaq.sample(
-            bell,
+            kernel,
             shots_count=shots,
         )
     except Exception as exc:
         fail(f"CUDA-Q execution failed: {exc}")
 
+    observed = dict(result.items())
     counts = {
-        "00": int(result.count("00")),
-        "01": int(result.count("01")),
-        "10": int(result.count("10")),
-        "11": int(result.count("11")),
+        state: int(observed.get(state, 0))
+        for state in (format(i, f"0{width}b") for i in range(1 << width))
     }
 
     total = sum(counts.values())
@@ -80,7 +90,7 @@ def main() -> None:
     response = {
         "ok": True,
         "backend": f"cudaq:{target}",
-        "workload": "bell",
+        "workload": circuit,
         "shots": shots,
         "counts": counts,
     }

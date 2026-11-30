@@ -52,7 +52,7 @@ func VerifyQuantumQuorum(
 		return result, fmt.Errorf("quorum requires quantum Proof v2")
 	}
 
-	if policy.Model != "bell-ideal-v1" {
+	if policy.Model != "bell-ideal-v1" && policy.Model != "ghz-ideal-v1" {
 		return result, fmt.Errorf("unsupported quorum model")
 	}
 

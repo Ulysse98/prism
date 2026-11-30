@@ -49,7 +49,7 @@ func loadQuantumAuditPolicy(
 		return policy, fmt.Errorf("unexpected trailing policy data")
 	}
 
-	if policy.Model != "bell-ideal-v1" {
+	if policy.Model != "bell-ideal-v1" && policy.Model != "ghz-ideal-v1" {
 		return policy, fmt.Errorf("unsupported quantum model")
 	}
 

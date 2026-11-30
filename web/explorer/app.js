@@ -5,7 +5,7 @@
 // Configuration
 const API_BASE_URL = window.location.origin.includes('localhost') 
     ? 'http://localhost:8080' 
-    : '/api';
+    : '';
 
 // State
 let currentSection = 'dashboard';
@@ -242,7 +242,7 @@ async function loadJobs() {
 
             const taskLabel =
                 taskType === 'quantum_simulation'
-                    ? 'Quantum Bell'
+                    ? quantumJobLabel(job)
                     : taskType;
 
             const proof =
@@ -342,6 +342,23 @@ function closeCreateJobModal() {
     document.getElementById('create-job-modal').classList.remove('active');
 }
 
+const circuitWidths = new Map([['bell', 2], ['ghz', 3]]);
+
+function quantumJobLabel(job) {
+    switch (job.task?.values?.[0]) {
+        case 2: return 'Quantum Bell';
+        case 3: return 'Quantum GHZ';
+        default: return 'Quantum';
+    }
+}
+
+function updateJobInputs() {
+    const quantum = circuitWidths.has(document.getElementById('job-type').value);
+    document.getElementById('job-values-group').hidden = quantum;
+    document.getElementById('job-shots-group').hidden = !quantum;
+    document.getElementById('job-shots').disabled = !quantum;
+}
+
 async function createJob(event) {
     event.preventDefault();
 
@@ -372,38 +389,26 @@ async function createJob(event) {
     try {
         let values;
 
-        try {
-            values =
-                JSON.parse(
-                    jobValues || '[]'
-                );
-        } catch (_) {
-            throw new Error(
-                'Les valeurs doivent ?tre un tableau JSON valide.'
-            );
-        }
-
-        if (!Array.isArray(values)) {
-            throw new Error(
-                'Les valeurs doivent ?tre un tableau JSON.'
-            );
-        }
-
-        if (
-            jobType === 'quantum_simulation' &&
-            (
-                values.length !== 2 ||
-                Number(values[0]) !== 2 ||
-                Number(values[1]) <= 0
-            )
-        ) {
-            throw new Error(
-                'Quantum Bell attend [2, shots], par exemple [2, 4096].'
-            );
+        const width = circuitWidths.get(jobType);
+        if (width) {
+            const shots = document.getElementById('job-shots').valueAsNumber;
+            if (!Number.isInteger(shots) || shots < 1 || shots > 1000000) {
+                throw new Error('Choisissez entre 1 et 1 000 000 mesures.');
+            }
+            values = [width, shots];
+        } else {
+            try {
+                values = JSON.parse(jobValues || '[]');
+            } catch (_) {
+                throw new Error('Les valeurs doivent former un tableau JSON valide.');
+            }
+            if (!Array.isArray(values)) {
+                throw new Error('Les valeurs doivent former un tableau JSON.');
+            }
         }
 
         const payload = {
-            type: jobType,
+            type: width ? 'quantum_simulation' : jobType,
             values,
             reward: parseInt(
                 jobReward,
@@ -500,7 +505,7 @@ async function viewJob(jobId) {
 
         const taskLabel =
             taskType === 'quantum_simulation'
-                ? 'Quantum Bell'
+                ? quantumJobLabel(job)
                 : taskType;
 
         const status =
@@ -866,6 +871,8 @@ function stopAutoRefresh() {
 // Initialize
 // ============================================================================
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('job-type').addEventListener('change', updateJobInputs);
+    updateJobInputs();
     initNavigation();
     checkNetworkStatus();
     loadDashboard();
