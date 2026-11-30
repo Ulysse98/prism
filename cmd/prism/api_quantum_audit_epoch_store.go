@@ -47,6 +47,15 @@ func validateQuantumAuditEpochRecord(
 func readQuantumAuditEpochJournal(
 	path string,
 ) (quantumAuditEpochRecord, bool, int64, error) {
+	return readQuantumPolicyEpochJournalWithVisitor(
+		path, nil,
+	)
+}
+
+func readQuantumPolicyEpochJournalWithVisitor(
+	path string,
+	visit func(quantumAuditEpochRecord),
+) (quantumAuditEpochRecord, bool, int64, error) {
 	var empty quantumAuditEpochRecord
 
 	info, err := os.Lstat(path)
@@ -119,6 +128,10 @@ func readQuantumAuditEpochJournal(
 		}
 
 		last = record
+
+		if visit != nil {
+			visit(record)
+		}
 	}
 
 	return last, true, int64(len(data)), nil
@@ -133,7 +146,24 @@ func recordQuantumAuditPolicyEpoch(
 	dataDir string,
 	epoch uint64,
 	fingerprint string,
+) error {
+	return recordQuantumPolicyEpoch(
+		dataDir, quantumAuditEpochJournalName,
+		epoch, fingerprint,
+	)
+}
+
+func recordQuantumPolicyEpoch(
+	dataDir string,
+	journalName string,
+	epoch uint64,
+	fingerprint string,
 ) (returnErr error) {
+	if journalName != quantumAuditEpochJournalName &&
+		journalName != quantumStrictEpochJournalName {
+		return fmt.Errorf("unsupported quantum epoch journal")
+	}
+
 	if strings.TrimSpace(dataDir) == "" {
 		return fmt.Errorf("missing Prism node data directory")
 	}
@@ -152,7 +182,7 @@ func recordQuantumAuditPolicyEpoch(
 	// a stale snapshot of the journal.
 	lockPath := filepath.Join(
 		dataDir,
-		quantumAuditEpochJournalName+".lock",
+		journalName+".lock",
 	)
 
 	if err := os.Mkdir(lockPath, 0700); err != nil {
@@ -173,7 +203,7 @@ func recordQuantumAuditPolicyEpoch(
 
 	path := filepath.Join(
 		dataDir,
-		quantumAuditEpochJournalName,
+		journalName,
 	)
 
 	previous, exists, size, err :=

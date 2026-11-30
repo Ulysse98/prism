@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -122,7 +123,8 @@ func (payload apiComputeCreateJobRequest) buildTask() (
 type apiComputeClaimJobRequest = compute.ClaimAuthorization
 
 type apiComputeCompleteJobRequest struct {
-	Proof usefulwork.Proof `json:"proof"`
+	Proof                    usefulwork.Proof                     `json:"proof"`
+	QuantumSettlementReports []usefulwork.QuantumSettlementReport `json:"quantumSettlementReports,omitempty"`
 }
 
 type apiComputeJobFilters struct {
@@ -811,10 +813,21 @@ func handleComputeComplete(
 		return
 	}
 
-	settlement, err := settleComputeJob(
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		apiWriteError(
+			writer,
+			http.StatusBadRequest,
+			fmt.Errorf("unexpected trailing completion data"),
+		)
+		return
+	}
+
+	settlement, err := settleComputeJobWithQuantumReports(
 		api,
 		jobID,
 		payload.Proof,
+		payload.QuantumSettlementReports,
 	)
 	if err != nil {
 		apiWriteError(

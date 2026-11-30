@@ -24,6 +24,31 @@ func settleComputeJob(
 	jobID string,
 	proof usefulwork.Proof,
 ) (apiComputeSettlementResult, error) {
+	return settleComputeJobWithQuantumReports(
+		api, jobID, proof, nil,
+	)
+}
+
+func settleComputeJobWithQuantumReports(
+	api *apiServer,
+	jobID string,
+	proof usefulwork.Proof,
+	reports []usefulwork.QuantumSettlementReport,
+) (apiComputeSettlementResult, error) {
+	return settleComputeJobAtBoundary(
+		api, jobID, proof, reports, nil,
+	)
+}
+
+// The optional observer is an internal test seam.
+// Production callers always pass nil.
+func settleComputeJobAtBoundary(
+	api *apiServer,
+	jobID string,
+	proof usefulwork.Proof,
+	reports []usefulwork.QuantumSettlementReport,
+	observe func(string),
+) (apiComputeSettlementResult, error) {
 
 	if api == nil {
 		return apiComputeSettlementResult{},
@@ -102,6 +127,24 @@ func settleComputeJob(
 			jobID,
 			chainID,
 			chain.Blocks[0].Hash,
+		); err != nil {
+			return apiComputeSettlementResult{}, err
+		}
+	}
+
+	strictQuantum := api.quantumStrictSettlement != nil &&
+		job.Task.Type == usefulwork.TaskTypeQuantumSimulation
+
+	if strictQuantum {
+		if err := verifyQuantumActiveSettlementPolicy(
+			api.dataPath,
+			*api.quantumStrictSettlement,
+		); err != nil {
+			return apiComputeSettlementResult{}, err
+		}
+	} else {
+		if err := api.verifyQuantumSettlementGate(
+			job.Task, proof, reports,
 		); err != nil {
 			return apiComputeSettlementResult{}, err
 		}
@@ -195,6 +238,27 @@ func settleComputeJob(
 				continue
 			}
 
+			if strictQuantum {
+				if _, err := verifyQuantumHistoricalSettlementAuthorization(
+					api.dataPath,
+					job.ID,
+					tx.ID,
+					proof,
+				); err != nil {
+					return apiComputeSettlementResult{}, err
+				}
+
+				// Reports are optional for historical recovery.
+				// If supplied, require valid current authorization.
+				if len(reports) != 0 {
+					if err := api.verifyQuantumSettlementGate(
+						job.Task, proof, reports,
+					); err != nil {
+						return apiComputeSettlementResult{}, err
+					}
+				}
+			}
+
 			completedJob := job
 
 			if job.Status != compute.JobStatusVerified {
@@ -235,6 +299,14 @@ func settleComputeJob(
 			fmt.Errorf(
 				"compute job is verified but its settlement transaction is missing",
 			)
+	}
+
+	if strictQuantum {
+		if err := api.verifyQuantumSettlementGate(
+			job.Task, proof, reports,
+		); err != nil {
+			return apiComputeSettlementResult{}, err
+		}
 	}
 
 	availableBalance, err :=
@@ -297,6 +369,37 @@ func settleComputeJob(
 		return apiComputeSettlementResult{}, err
 	}
 
+	if strictQuantum {
+		// Never supersede authorization for a committed tx.
+		for _, existingBlock := range chain.Blocks {
+			for _, existingTx := range existingBlock.Transactions {
+				if existingTx.ID == tx.ID {
+					return apiComputeSettlementResult{}, fmt.Errorf(
+						"settlement transaction already committed",
+					)
+				}
+			}
+		}
+
+		if err := prepareQuantumSettlementAuthorization(
+			api.dataPath,
+			job.ID,
+			tx.ID,
+			proof,
+			reports,
+			*api.quantumStrictSettlement,
+		); err != nil {
+			return apiComputeSettlementResult{}, fmt.Errorf(
+				"cannot persist strict settlement authorization: %w",
+				err,
+			)
+		}
+	}
+
+	if strictQuantum && observe != nil {
+		observe("after-authorization")
+	}
+
 	// One atomic Prism block:
 	//
 	// 1. requester pays the marketplace bounty;
@@ -324,6 +427,10 @@ func settleComputeJob(
 				"cannot persist compute settlement block: %w",
 				err,
 			)
+	}
+
+	if strictQuantum && observe != nil {
+		observe("after-chain-save")
 	}
 
 	completedJob, err :=

@@ -19,19 +19,20 @@ import (
 )
 
 type apiServer struct {
-	dataPath               string
-	stateMu                sync.Mutex
-	computeMarket          *compute.Marketplace
-	settlements            *crosschain.SettlementStore
-	quantumAuditPolicy     *usefulwork.QuantumQuorumPolicy
-	quantumAuditTokenHash  *[32]byte
-	quantumAuditBusy       atomic.Bool
-	quantumAuditRate       quantumAuditRateLimiter
-	quantumAuditEpoch      uint64
-	faucetEnabled          bool
-	faucetWallet           string
-	faucetAmount           uint64
-	walletTransfersEnabled bool
+	quantumStrictSettlement *quantumStrictSettlementConfig
+	dataPath                string
+	stateMu                 sync.Mutex
+	computeMarket           *compute.Marketplace
+	settlements             *crosschain.SettlementStore
+	quantumAuditPolicy      *usefulwork.QuantumQuorumPolicy
+	quantumAuditTokenHash   *[32]byte
+	quantumAuditBusy        atomic.Bool
+	quantumAuditRate        quantumAuditRateLimiter
+	quantumAuditEpoch       uint64
+	faucetEnabled           bool
+	faucetWallet            string
+	faucetAmount            uint64
+	walletTransfersEnabled  bool
 }
 
 type apiStatusResponse struct {
@@ -170,6 +171,18 @@ func runAPICommand(args []string) (exitCode int) {
 		0,
 		"positive epoch of the configured quantum audit policy",
 	)
+	quantumStrictPolicyPath := flags.String(
+		"quantum-strict-policy",
+		"",
+		"local strict quantum settlement policy JSON",
+	)
+
+	quantumStrictEpochFlag := flags.Uint64(
+		"quantum-strict-epoch",
+		0,
+		"positive strict quantum settlement policy epoch",
+	)
+
 	if err := flags.Parse(args); err != nil {
 		return
 	}
@@ -307,17 +320,29 @@ func runAPICommand(args []string) (exitCode int) {
 		return
 	}
 
+	strictConfig, err := configureQuantumStrictSettlement(
+		*nodeData,
+		*quantumStrictPolicyPath,
+		*quantumStrictEpochFlag,
+		*host,
+	)
+	if err != nil {
+		fmt.Println("Quantum strict startup refused:", err)
+		return
+	}
+
 	api := &apiServer{
-		dataPath:               *nodeData,
-		computeMarket:          computeMarket,
-		settlements:            settlements,
-		quantumAuditPolicy:     quantumAuditPolicy,
-		quantumAuditTokenHash:  quantumAuditTokenHash,
-		quantumAuditEpoch:      *quantumAuditEpochFlag,
-		faucetEnabled:          *faucetEnabled,
-		faucetWallet:           *faucetWallet,
-		faucetAmount:           *faucetAmount,
-		walletTransfersEnabled: *walletTransfersEnabled,
+		quantumStrictSettlement: strictConfig,
+		dataPath:                *nodeData,
+		computeMarket:           computeMarket,
+		settlements:             settlements,
+		quantumAuditPolicy:      quantumAuditPolicy,
+		quantumAuditTokenHash:   quantumAuditTokenHash,
+		quantumAuditEpoch:       *quantumAuditEpochFlag,
+		faucetEnabled:           *faucetEnabled,
+		faucetWallet:            *faucetWallet,
+		faucetAmount:            *faucetAmount,
+		walletTransfersEnabled:  *walletTransfersEnabled,
 	}
 
 	mux := http.NewServeMux()
