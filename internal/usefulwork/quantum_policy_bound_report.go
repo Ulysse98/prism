@@ -56,7 +56,8 @@ func validateQuantumPolicyBoundSigner(
 	address string,
 	policy QuantumQuorumPolicy,
 ) error {
-	if policy.Model != "bell-ideal-v1" {
+	qubits, _, err := QuantumSimulationParameters(proof.Task)
+	if err != nil || policy.Model != quantumCircuit(qubits)+"-ideal-v1" {
 		return fmt.Errorf("unsupported quantum policy model")
 	}
 

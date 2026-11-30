@@ -99,13 +99,13 @@ func quantumReportForProof(
 		)
 	}
 
-	_, shots, err := QuantumSimulationParameters(proof.Task)
+	qubits, shots, err := QuantumSimulationParameters(proof.Task)
 	if err != nil {
 		return QuantumVerificationReport{}, err
 	}
 
 	decision := QuantumDecisionAccept
-	if _, err := VerifyBellReference(proof.ResultValues, shots); err != nil {
+	if _, _, err := verifyIdealQuantumCounts(qubits, proof.ResultValues, shots); err != nil {
 		decision = QuantumDecisionReject
 	}
 
@@ -117,7 +117,7 @@ func quantumReportForProof(
 		GenesisHash:       proof.GenesisHash,
 		TaskID:            proof.Task.ID,
 		OutputHash:        proof.OutputHash,
-		Model:             "bell-ideal-v1",
+		Model:             quantumCircuit(qubits) + "-ideal-v1",
 		Decision:          decision,
 		VerifierAddress:   verifierAddress,
 		VerifierPublicKey: verifierPublicKey,

@@ -22,7 +22,7 @@ func validQuantumWorkerResponse() quantumWorkerResponse {
 
 func TestValidateQuantumWorkerResponseValid(t *testing.T) {
 	response := validQuantumWorkerResponse()
-	counts, err := validateQuantumWorkerResponse(response, "nvidia", 4096)
+	counts, err := validateQuantumWorkerResponse(response, "nvidia", 2, 4096)
 	if err != nil {
 		t.Fatalf("valid worker response rejected: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestValidateQuantumWorkerResponseRejectsInvalid(t *testing.T) {
 			response := validQuantumWorkerResponse()
 			tc.mutate(&response)
 
-			_, err := validateQuantumWorkerResponse(response, "nvidia", 4096)
+			_, err := validateQuantumWorkerResponse(response, "nvidia", 2, 4096)
 			if err == nil {
 				t.Fatal("expected invalid worker response to be rejected")
 			}
@@ -105,5 +105,22 @@ func TestValidateQuantumWorkerResponseRejectsInvalid(t *testing.T) {
 				t.Fatalf("unexpected error: %v; want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestGHZWorkerResponse(t *testing.T) {
+	r := validQuantumWorkerResponse()
+	if _, err := validateQuantumWorkerResponse(r, "nvidia", 3, 4096); err == nil {
+		t.Fatal("Bell response accepted for GHZ job")
+	}
+	r.Workload = QuantumCircuitGHZ
+	r.Counts = map[string]uint64{"000": 2047, "001": 0, "010": 0, "011": 0, "100": 0, "101": 0, "110": 0, "111": 2049}
+	if _, err := validateQuantumWorkerResponse(r, "nvidia", 3, 4096); err != nil {
+		t.Fatal(err)
+	}
+	r.Counts["111"]--
+	r.Counts["101"]++
+	if _, err := validateQuantumWorkerResponse(r, "nvidia", 3, 4096); err == nil {
+		t.Fatal("GHZ intermediate state accepted")
 	}
 }

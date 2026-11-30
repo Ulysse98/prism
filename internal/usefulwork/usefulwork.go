@@ -614,13 +614,14 @@ func VerifyProof(
 				)
 
 		case TaskTypeQuantumSimulation:
-			_, shots, quantumErr :=
+			qubits, shots, quantumErr :=
 				QuantumSimulationParameters(proof.Task)
 			if quantumErr != nil {
 				return quantumErr
 			}
 
-			if quantumErr = VerifyBellCounts(
+			if quantumErr = verifyQuantumCounts(
+				qubits,
 				proof.ResultValues,
 				shots,
 			); quantumErr != nil {

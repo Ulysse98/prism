@@ -26,48 +26,52 @@ func VerifyBellReference(
 		Alpha: BellReferenceAlpha,
 	}
 
-	if len(counts) != BellCountLength {
-		return report, fmt.Errorf("expected exactly 4 Bell counts")
-	}
+	observed, tolerance, err := verifyIdealQuantumCounts(2, counts, shots)
+	report.ObservedP00 = observed
+	report.MaxDeviation = tolerance
+	return report, err
+}
 
+// Bell and GHZ both yield equiprobable all-zero and all-one outcomes.
+func verifyIdealQuantumCounts(qubits uint64, counts []uint64, shots uint64) (float64, float64, error) {
+	if quantumCircuit(qubits) == "" || len(counts) != 1<<qubits {
+		return 0, 0, fmt.Errorf("invalid quantum histogram width")
+	}
 	if shots == 0 || shots > 1_000_000 {
-		return report, fmt.Errorf("invalid reference shot count: %d", shots)
+		return 0, 0, fmt.Errorf("invalid reference shot count: %d", shots)
 	}
 
 	var total uint64
 	for _, count := range counts {
 		if count > shots-total {
-			return report, fmt.Errorf("Bell counts exceed shots")
+			return 0, 0, fmt.Errorf("quantum counts exceed shots")
 		}
 		total += count
 	}
 
 	if total != shots {
-		return report, fmt.Errorf("Bell counts total mismatch")
+		return 0, 0, fmt.Errorf("quantum counts total mismatch")
 	}
 
-	// Ideal Bell simulation has no 01 or 10 outcomes.
-	if counts[BellCount01] != 0 || counts[BellCount10] != 0 {
-		return report, fmt.Errorf("unexpected Bell off-diagonal measurements")
+	for _, count := range counts[1 : len(counts)-1] {
+		if count != 0 {
+			return 0, 0, fmt.Errorf("unexpected intermediate measurement")
+		}
 	}
-
-	observed := float64(counts[BellCount00]) / float64(shots)
+	observed := float64(counts[0]) / float64(shots)
 
 	// Two-sided Hoeffding bound for Bernoulli(p=0.5).
 	tolerance := math.Sqrt(
 		math.Log(2.0/BellReferenceAlpha) / (2.0 * float64(shots)),
 	)
 
-	report.ObservedP00 = observed
-	report.MaxDeviation = tolerance
-
 	if math.Abs(observed-0.5) > tolerance {
-		return report, fmt.Errorf(
-			"Bell distribution outside reference bound: p00=%f tolerance=%f",
+		return observed, tolerance, fmt.Errorf(
+			"quantum distribution outside reference bound: p0=%f tolerance=%f",
 			observed,
 			tolerance,
 		)
 	}
 
-	return report, nil
+	return observed, tolerance, nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 
 	"prism/internal/compute"
@@ -12,13 +13,21 @@ import (
 func TestQuantumMarketplaceEndToEndSettlement(
 	t *testing.T,
 ) {
-	// The unit/integration test must be deterministic and must not
-	// require CUDA-Q, WSL or a GPU.
-	t.Setenv(
-		"PRISM_QUANTUM_BACKEND",
-		"",
-	)
+	t.Setenv("PRISM_QUANTUM_BACKEND", "")
+	t.Run("Bell", func(t *testing.T) { testQuantumSettlement(t, 2) })
+	t.Run("GHZ", func(t *testing.T) { testQuantumSettlement(t, 3) })
+}
 
+func TestGHZMarketplaceCUDAQ(t *testing.T) {
+	if os.Getenv("PRISM_V071_GPU") != "1" {
+		t.Skip("set PRISM_V071_GPU=1 to run the CUDA-Q settlement lab")
+	}
+	t.Setenv("PRISM_QUANTUM_BACKEND", "external")
+	t.Setenv("PRISM_QUANTUM_TARGET", "nvidia")
+	testQuantumSettlement(t, 3)
+}
+
+func testQuantumSettlement(t *testing.T, qubits uint64) {
 	chain, pos, wallets, err := createNode()
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +81,7 @@ func TestQuantumMarketplaceEndToEndSettlement(
 
 	task, err :=
 		usefulwork.NewQuantumSimulationTask(
-			2,
+			qubits,
 			4096,
 		)
 	if err != nil {
@@ -162,27 +171,13 @@ func TestQuantumMarketplaceEndToEndSettlement(
 		)
 	}
 
-	if len(proof.ResultValues) !=
-		usefulwork.BellCountLength {
-
-		t.Fatalf(
-			"expected %d Bell counts, got %d",
-			usefulwork.BellCountLength,
-			len(proof.ResultValues),
-		)
+	if len(proof.ResultValues) != 1<<qubits {
+		t.Fatalf("unexpected histogram: %v", proof.ResultValues)
 	}
-
-	if err :=
-		usefulwork.VerifyBellCounts(
-			proof.ResultValues,
-			4096,
-		); err != nil {
-
-		t.Fatalf(
-			"invalid Bell counts: %v",
-			err,
-		)
+	if proof.ResultValues[0]+proof.ResultValues[len(proof.ResultValues)-1] != 4096 {
+		t.Fatalf("unexpected ideal circuit outcomes: %v", proof.ResultValues)
 	}
+	t.Logf("histogram=%v", proof.ResultValues)
 
 	if err :=
 		usefulwork.VerifyComputeProofContext(
@@ -290,6 +285,8 @@ func TestQuantumMarketplaceEndToEndSettlement(
 			"missing quantum receipt registry ID",
 		)
 	}
+
+	t.Logf("job=%s proof=%s settlement=%s registry=%s", job.ID, proof.ID, settlement.SettlementTxID, settlement.CrossChainReceipt.RegistryID)
 
 	storedJob, err :=
 		market.Get(

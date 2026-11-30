@@ -507,13 +507,19 @@
                             <option value="prime_count">Prime Count</option>
                             <option value="matrix_multiply">Matrix Multiply</option>
                             <option value="ml_inference_quantized">ML Inference (Quantized)</option>
-                            <option value="quantum_simulation">Quantum Simulation ? Bell</option>
+                            <option value="bell">Quantum Bell · 2 qubits</option>
+                            <option value="ghz">Quantum GHZ · 3 qubits</option>
                         </select>
                     </div>
 
-                    <div class="form-group">
+                    <div class="form-group" id="job-values-group">
                         <label for="job-values">Valeurs (JSON)</label>
-                        <textarea id="job-values" rows="3" placeholder="Quantum Bell: [2, 4096] | autres t?ches: [1, 2, 3]"></textarea>
+                        <textarea id="job-values" rows="3" placeholder="[1, 2, 3]"></textarea>
+                    </div>
+
+                    <div class="form-group" id="job-shots-group" hidden>
+                        <label for="job-shots">Nombre de mesures (shots)</label>
+                        <input type="number" id="job-shots" min="1" max="1000000" step="1" value="4096">
                     </div>
 
                     <div class="form-group">

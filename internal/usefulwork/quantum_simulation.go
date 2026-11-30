@@ -11,6 +11,20 @@ import (
 const QuantumSimulationTaskType = "quantum_simulation"
 
 const QuantumCircuitBell = "bell"
+const QuantumCircuitGHZ = "ghz"
+
+// The marketplace commits [qubits, shots] to the task ID. Each supported
+// width denotes exactly one circuit, preserving existing Bell task IDs.
+func quantumCircuit(qubits uint64) string {
+	switch qubits {
+	case 2:
+		return QuantumCircuitBell
+	case 3:
+		return QuantumCircuitGHZ
+	default:
+		return ""
+	}
+}
 
 type QuantumSimulationInput struct {
 	Circuit string `json:"circuit"`
@@ -36,16 +50,8 @@ func ValidateQuantumSimulationInput(raw json.RawMessage) error {
 		return errors.New("circuit is required")
 	}
 
-	if input.Circuit != QuantumCircuitBell {
-		return fmt.Errorf("unsupported quantum circuit: %s", input.Circuit)
-	}
-
-	if input.Qubits <= 0 {
-		return errors.New("qubits must be positive")
-	}
-
-	if input.Qubits != 2 {
-		return errors.New("bell circuit requires exactly 2 qubits")
+	if input.Circuit != quantumCircuit(uint64(input.Qubits)) {
+		return fmt.Errorf("unsupported circuit %q for %d qubits", input.Circuit, input.Qubits)
 	}
 
 	if input.Shots <= 0 {
@@ -79,6 +85,20 @@ func VerifyQuantumSimulationResult(result QuantumSimulationResult) error {
 	switch result.Workload {
 	case QuantumCircuitBell:
 		return VerifyBellResult(result)
+	case QuantumCircuitGHZ:
+		if len(result.Counts) != 8 || result.Shots > 1_000_000 {
+			return errors.New("invalid GHZ result size")
+		}
+		counts := make([]uint64, 8)
+		for i := range counts {
+			p, ok := result.Counts[fmt.Sprintf("%03b", i)]
+			n := p * float64(result.Shots)
+			if !ok || math.IsNaN(n) || n < 0 || n > float64(result.Shots) || math.Abs(n-math.Round(n)) > 1e-8 {
+				return errors.New("invalid GHZ measurement probability")
+			}
+			counts[i] = uint64(math.Round(n))
+		}
+		return verifyQuantumCounts(3, counts, uint64(result.Shots))
 	default:
 		return fmt.Errorf("unsupported quantum workload: %s", result.Workload)
 	}
@@ -167,9 +187,9 @@ func validateQuantumSimulationTask(
 	qubits := task.Values[0]
 	shots := task.Values[1]
 
-	if qubits != 2 {
+	if quantumCircuit(qubits) == "" {
 		return fmt.Errorf(
-			"bell quantum simulation requires exactly 2 qubits",
+			"quantum simulation requires 2 (Bell) or 3 (GHZ) qubits",
 		)
 	}
 
@@ -325,27 +345,24 @@ func ComputeQuantumSimulation(
 		return executeExternalQuantumSimulation(task)
 	}
 
-	_, shots, err := QuantumSimulationParameters(task)
+	qubits, shots, err := QuantumSimulationParameters(task)
 	if err != nil {
 		return nil, err
 	}
 
-	count00 := shots / 2
-	count11 := shots - count00
-
-	counts := []uint64{
-		count00,
-		0,
-		0,
-		count11,
-	}
-
-	if err := VerifyBellCounts(
-		counts,
-		shots,
-	); err != nil {
+	counts := make([]uint64, 1<<qubits)
+	counts[0] = shots / 2
+	counts[len(counts)-1] = shots - counts[0]
+	if err := verifyQuantumCounts(qubits, counts, shots); err != nil {
 		return nil, err
 	}
-
 	return counts, nil
+}
+
+func verifyQuantumCounts(qubits uint64, counts []uint64, shots uint64) error {
+	if qubits == 2 {
+		return VerifyBellCounts(counts, shots)
+	}
+	_, _, err := verifyIdealQuantumCounts(qubits, counts, shots)
+	return err
 }
