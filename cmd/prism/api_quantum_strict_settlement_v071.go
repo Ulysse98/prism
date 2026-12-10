@@ -10,8 +10,10 @@ import (
 // Must remain immutable after server initialization.
 // A nil configuration preserves historical settlement.
 type quantumStrictSettlementConfig struct {
-	Policy usefulwork.QuantumQuorumPolicy
-	Epoch  uint64
+	// Experimental server-owned mode. Never supplied by clients.
+	RequireCoherence bool
+	Policy           usefulwork.QuantumQuorumPolicy
+	Epoch            uint64
 }
 
 // Caller must hold stateMu and validate the job and proof
