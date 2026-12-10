@@ -123,6 +123,7 @@ func (payload apiComputeCreateJobRequest) buildTask() (
 type apiComputeClaimJobRequest = compute.ClaimAuthorization
 
 type apiComputeCompleteJobRequest struct {
+	QuantumCoherence         json.RawMessage                      `json:"quantumCoherence,omitempty"`
 	Proof                    usefulwork.Proof                     `json:"proof"`
 	QuantumSettlementReports []usefulwork.QuantumSettlementReport `json:"quantumSettlementReports,omitempty"`
 }
@@ -790,44 +791,46 @@ func handleComputeComplete(
 	request *http.Request,
 	jobID string,
 ) {
+	limit := int64(65536)
+
+	// The larger limit is available only in the trusted
+	// server-configured coherence mode.
+	if api.quantumStrictSettlement != nil &&
+		api.quantumStrictSettlement.RequireCoherence {
+		limit = quantumCoherenceHTTPMaxBytesV1
+	}
+
 	request.Body = http.MaxBytesReader(
-		writer,
-		request.Body,
-		65536,
+		writer, request.Body, limit,
 	)
 
-	var payload apiComputeCompleteJobRequest
-
-	decoder := json.NewDecoder(request.Body)
-	decoder.DisallowUnknownFields()
-
-	if err := decoder.Decode(&payload); err != nil {
+	data, err := io.ReadAll(request.Body)
+	if err != nil {
 		apiWriteError(
 			writer,
 			http.StatusBadRequest,
-			fmt.Errorf(
-				"invalid compute completion request: %w",
-				err,
-			),
+			fmt.Errorf("invalid completion body: %w", err),
 		)
 		return
 	}
 
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
+	payload, bundle, err := decodeComputeCompletionV1(data)
+	if err != nil {
 		apiWriteError(
 			writer,
 			http.StatusBadRequest,
-			fmt.Errorf("unexpected trailing completion data"),
+			fmt.Errorf("invalid completion request: %w", err),
 		)
 		return
 	}
 
-	settlement, err := settleComputeJobWithQuantumReports(
+	settlement, err := settleComputeJobAtCoherenceBoundaryV1(
 		api,
 		jobID,
 		payload.Proof,
 		payload.QuantumSettlementReports,
+		bundle,
+		nil,
 	)
 	if err != nil {
 		apiWriteError(

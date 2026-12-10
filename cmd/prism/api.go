@@ -183,6 +183,18 @@ func runAPICommand(args []string) (exitCode int) {
 		"positive strict quantum settlement policy epoch",
 	)
 
+	quantumCoherenceEnabled := flags.Bool(
+		"quantum-coherence",
+		false,
+		"require experimental GHZ coherence settlement",
+	)
+
+	quantumCoherenceInit := flags.Bool(
+		"quantum-coherence-init",
+		false,
+		"explicitly initialize coherence on a fresh isolated node",
+	)
+
 	if err := flags.Parse(args); err != nil {
 		return
 	}
@@ -320,11 +332,14 @@ func runAPICommand(args []string) (exitCode int) {
 		return
 	}
 
-	strictConfig, err := configureQuantumStrictSettlement(
+	strictConfig, err := configureQuantumCoherenceStartupV1(
 		*nodeData,
 		*quantumStrictPolicyPath,
 		*quantumStrictEpochFlag,
 		*host,
+		*quantumCoherenceEnabled,
+		*quantumCoherenceInit,
+		computeMarket,
 	)
 	if err != nil {
 		fmt.Println("Quantum strict startup refused:", err)

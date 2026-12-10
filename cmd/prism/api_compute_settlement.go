@@ -49,6 +49,21 @@ func settleComputeJobAtBoundary(
 	reports []usefulwork.QuantumSettlementReport,
 	observe func(string),
 ) (apiComputeSettlementResult, error) {
+	return settleComputeJobAtCoherenceBoundaryV1(
+		api, jobID, proof, reports, nil, observe,
+	)
+}
+
+// All settlement entry points share this locked boundary.
+// No HTTP exposure or startup activation is added here.
+func settleComputeJobAtCoherenceBoundaryV1(
+	api *apiServer,
+	jobID string,
+	proof usefulwork.Proof,
+	reports []usefulwork.QuantumSettlementReport,
+	bundle *quantumCoherenceBundleV1,
+	observe func(string),
+) (apiComputeSettlementResult, error) {
 
 	if api == nil {
 		return apiComputeSettlementResult{},
@@ -62,6 +77,22 @@ func settleComputeJobAtBoundary(
 
 	api.stateMu.Lock()
 	defer api.stateMu.Unlock()
+
+	requireCoherence := api.quantumStrictSettlement != nil &&
+		api.quantumStrictSettlement.RequireCoherence
+
+	if err := verifyQuantumCoherenceModeV1(
+		api.dataPath,
+		api.quantumStrictSettlement,
+		requireCoherence,
+	); err != nil {
+		return apiComputeSettlementResult{}, err
+	}
+
+	if bundle != nil && !requireCoherence {
+		return apiComputeSettlementResult{},
+			fmt.Errorf("coherence mode not configured")
+	}
 
 	job, err := api.computeMarket.Get(jobID)
 	if err != nil {
@@ -135,6 +166,11 @@ func settleComputeJobAtBoundary(
 	strictQuantum := api.quantumStrictSettlement != nil &&
 		job.Task.Type == usefulwork.TaskTypeQuantumSimulation
 
+	if requireCoherence && strictQuantum && len(reports) != 0 {
+		return apiComputeSettlementResult{},
+			fmt.Errorf("legacy reports forbidden in coherence mode")
+	}
+
 	if strictQuantum {
 		if err := verifyQuantumActiveSettlementPolicy(
 			api.dataPath,
@@ -143,8 +179,8 @@ func settleComputeJobAtBoundary(
 			return apiComputeSettlementResult{}, err
 		}
 	} else {
-		if err := api.verifyQuantumSettlementGate(
-			job.Task, proof, reports,
+		if err := api.verifyQuantumCoherenceSettlementGateV1(
+			job.Task, proof, reports, bundle, requireCoherence,
 		); err != nil {
 			return apiComputeSettlementResult{}, err
 		}
@@ -238,7 +274,53 @@ func settleComputeJobAtBoundary(
 				continue
 			}
 
-			if strictQuantum {
+			if strictQuantum && requireCoherence {
+				record, err := verifyQuantumHistoricalCoherenceV1(
+					api.dataPath, job.ID, tx.ID, proof,
+				)
+				if err != nil {
+					return apiComputeSettlementResult{}, err
+				}
+
+				commitment, err :=
+					verifyQuantumCoherenceJobCommitmentV1(
+						api.dataPath, job.ID, proof,
+					)
+				if err != nil {
+					return apiComputeSettlementResult{}, err
+				}
+
+				if err := compareQuantumCoherenceJobCommitmentV1(
+					commitment, record,
+				); err != nil {
+					return apiComputeSettlementResult{}, err
+				}
+
+				mode, err := readQuantumCoherenceModeV1(api.dataPath)
+				if err != nil {
+					return apiComputeSettlementResult{}, err
+				}
+
+				if record.Epoch < mode.ActivationEpoch {
+					return apiComputeSettlementResult{},
+						fmt.Errorf("authorization predates coherence activation")
+				}
+
+				// Optional retry evidence must agree with the
+				// committed authorization and current policy.
+				if bundle != nil {
+					if err := api.verifyQuantumCoherenceSettlementGateV1(
+						job.Task, proof, reports, bundle, true,
+					); err != nil {
+						return apiComputeSettlementResult{}, err
+					}
+
+					if bundle.Evidence != record.Evidence {
+						return apiComputeSettlementResult{},
+							fmt.Errorf("historical coherence evidence conflict")
+					}
+				}
+			} else if strictQuantum {
 				if _, err := verifyQuantumHistoricalSettlementAuthorization(
 					api.dataPath,
 					job.ID,
@@ -294,6 +376,17 @@ func settleComputeJobAtBoundary(
 			)
 	}
 
+	if requireCoherence && strictQuantum {
+		for _, existingBlock := range chain.Blocks {
+			for _, existingProof := range existingBlock.UsefulWork {
+				if existingProof.JobID == job.ID {
+					return apiComputeSettlementResult{},
+						fmt.Errorf("coherence job proof already committed")
+				}
+			}
+		}
+	}
+
 	if job.Status == compute.JobStatusVerified {
 		return apiComputeSettlementResult{},
 			fmt.Errorf(
@@ -302,8 +395,8 @@ func settleComputeJobAtBoundary(
 	}
 
 	if strictQuantum {
-		if err := api.verifyQuantumSettlementGate(
-			job.Task, proof, reports,
+		if err := api.verifyQuantumCoherenceSettlementGateV1(
+			job.Task, proof, reports, bundle, requireCoherence,
 		); err != nil {
 			return apiComputeSettlementResult{}, err
 		}
@@ -381,18 +474,38 @@ func settleComputeJobAtBoundary(
 			}
 		}
 
-		if err := prepareQuantumSettlementAuthorization(
-			api.dataPath,
-			job.ID,
-			tx.ID,
-			proof,
-			reports,
-			*api.quantumStrictSettlement,
-		); err != nil {
-			return apiComputeSettlementResult{}, fmt.Errorf(
-				"cannot persist strict settlement authorization: %w",
-				err,
-			)
+		if requireCoherence {
+			if bundle == nil {
+				return apiComputeSettlementResult{},
+					fmt.Errorf("coherence bundle required")
+			}
+
+			if err := prepareQuantumCoherenceAuthorizationV1(
+				api.dataPath,
+				job.ID,
+				tx.ID,
+				proof,
+				*bundle,
+				*api.quantumStrictSettlement,
+			); err != nil {
+				return apiComputeSettlementResult{}, fmt.Errorf(
+					"cannot persist coherence authorization: %w", err,
+				)
+			}
+		} else {
+			if err := prepareQuantumSettlementAuthorization(
+				api.dataPath,
+				job.ID,
+				tx.ID,
+				proof,
+				reports,
+				*api.quantumStrictSettlement,
+			); err != nil {
+				return apiComputeSettlementResult{}, fmt.Errorf(
+					"cannot persist strict settlement authorization: %w",
+					err,
+				)
+			}
 		}
 	}
 
